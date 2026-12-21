@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "base_obs_dim": 45,
+  "history_length": 5,
+  "history_dim": 225,
+  "actor_obs_dim": 64,
+  "critic_obs_dim": 238,
+  "action_dim": 12,
+  "latent_dim": 16,
+  "joint_names": [
+    "fl_hip_roll_joint",
+    "fr_hip_roll_joint",
+    "hl_hip_roll_joint",
+    "hr_hip_roll_joint",
+    "fl_hip_pitch_joint",
+    "fr_hip_pitch_joint",
+    "hl_hip_pitch_joint",
+    "hr_hip_pitch_joint",
+    "fl_knee_joint",
+    "fr_knee_joint",
+    "hl_knee_joint",
+    "hr_knee_joint"
+  ],
+  "default_joint_pos": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.8,
+    0.8,
+    0.8,
+    0.8,
+    -1.5,
+    -1.5,
+    -1.5,
+    -1.5
+  ],
+  "observation_order": [
+    "base_ang_vel",
+    "projected_gravity",
+    "velocity_commands",
+    "joint_pos_rel",
+    "joint_vel_rel",
+    "last_action"
+  ],
+  "observation_scales": {
+    "base_ang_vel": 0.25,
+    "projected_gravity": 1.0,
+    "velocity_commands": [
+      2.0,
+      2.0,
+      0.25
+    ],
+    "joint_pos_rel": 1.0,
+    "joint_vel_rel": 0.05,
+    "last_action": 1.0
+  },
+  "observation_clip": 100.0,
+  "observation_preprocessing": "noise_if_training; clip_raw_then_scale; subtract_default_joint_position",
+  "last_action": "previous_executed_clipped_residual",
+  "action_scale": 0.25,
+  "action_clip": 4.0,
+  "joint_target": "default_joint_pos + action_scale * clipped_action",
+  "joint_stiffness": 30.0,
+  "joint_damping": 1.0,
+  "joint_effort_limit": 30.0,
+  "joint_armature": 0.003,
+  "physics_dt": 0.005,
+  "decimation": 4,
+  "control_dt": 0.02,
+  "history_order": "oldest_to_newest; newest_includes_current; reset_repeats_first_frame",
+  "inference_input": "raw_scaled_proprioceptive_history",
+  "latent_inference": "mu",
+  "normalization": "RSL EmpiricalNormalization eps=0.01; frozen during inference",
+  "critic_order": [
+    "clean_proprio45",
+    "body_linear_velocity3",
+    "world_push_delta3",
+    "terrain_scan187"
+  ],
+  "velocity_supervision": "raw_body_frame_m_per_s",
+  "reference": {
+    "repository": "https://github.com/curieuxjy/go2_dreamwaq",
+    "commit": "8f287e41290ab72e6faacafe8394511163cb1da8",
+    "path": "dreamwaq_isaaclab/dreamwaq_manager"
+  },
+  "rsl_rl_version": "3.0.1",
+  "torch_version": "2.7.0+cu128",
+  "input_name": "history",
+  "output_name": "actions",
+  "input_shape": [
+    "batch",
+    225
+  ],
+  "output_shape": [
+    "batch",
+    12
+  ],
+  "torchscript_file": "bpx_dreamwaq.pt",
+  "onnx_file": "bpx_dreamwaq.onnx"
+}

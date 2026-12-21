@@ -1,0 +1,134 @@
+# Canonical hardware & RL baseline specification for MirrorMe BPX (TW-12).
+# Sources:
+#   - TW-12.urdf
+#   - TW-12机器狗二次开发手册.pdf (V1.0.3)
+#   - 镜识科技BPX关节电机产品规格书(1).pdf
+#   - mirrormerobotics/mirrorme_rl_train (official flat RL baseline)
+
+robot:
+  name: "bpx"
+  model: "TW-12"
+  urdf_path: "/home/lsx/robotdog2.0/二次开发资料/使用+装配+二次开发手册+物料表/TW-12.urdf"
+  total_mass_kg: 15.16
+  standing_size_m: [0.675, 0.356, 0.425]
+  nominal_base_height_m: 0.38
+  max_obstacle_height_m: 0.18
+
+network:
+  wired_ip: "10.21.20.1"
+  ap_ip: "10.21.40.1"
+  default_robot_state_port: 9873
+  default_joint_state_port: 7895
+  high_rate_hz: 1000
+  policy_rate_hz: 50
+
+joints:
+  # Per-leg ordering used by bpx_sdk (Manual p.6 & joint_level_control_example.py)
+  sdk_order:
+    - "fl_hip_roll_joint"
+    - "fl_hip_pitch_joint"
+    - "fl_knee_joint"
+    - "fr_hip_roll_joint"
+    - "fr_hip_pitch_joint"
+    - "fr_knee_joint"
+    - "hl_hip_roll_joint"
+    - "hl_hip_pitch_joint"
+    - "hl_knee_joint"
+    - "hr_hip_roll_joint"
+    - "hr_hip_pitch_joint"
+    - "hr_knee_joint"
+
+  # Joint-type-grouped ordering used by Isaac Lab / mirrorme_rl_train
+  sim_order:
+    - "fl_hip_roll_joint"
+    - "fr_hip_roll_joint"
+    - "hl_hip_roll_joint"
+    - "hr_hip_roll_joint"
+    - "fl_hip_pitch_joint"
+    - "fr_hip_pitch_joint"
+    - "hl_hip_pitch_joint"
+    - "hr_hip_pitch_joint"
+    - "fl_knee_joint"
+    - "fr_knee_joint"
+    - "hl_knee_joint"
+    - "hr_knee_joint"
+
+  # Standing default pose in Sim order (rad)
+  default_pos_sim:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.8
+    - 0.8
+    - 0.8
+    - 0.8
+    - -1.5
+    - -1.5
+    - -1.5
+    - -1.5
+
+  # URDF joint limits (rad) in Sim order
+  limits_lower_sim:
+    - -0.8727
+    - -0.8727
+    - -0.8727
+    - -0.8727
+    - -0.7854
+    - -0.7854
+    - -0.7854
+    - -0.7854
+    - -2.7531
+    - -2.7531
+    - -2.7531
+    - -2.7531
+
+  limits_upper_sim:
+    - 0.8727
+    - 0.8727
+    - 0.8727
+    - 0.8727
+    - 2.60661
+    - 2.60661
+    - 2.60661
+    - 2.60661
+    - -0.5539
+    - -0.5539
+    - -0.5539
+    - -0.5539
+
+actuators:
+  # Official RL baseline PD & limits (mirrorme_rl_train)
+  official_rl:
+    kp: 30.0
+    kd: 1.0
+    action_scale: 0.25
+    effort_limit_nm: [30.0, 30.0, 30.0]   # [hip_roll, hip_pitch, knee]
+    velocity_limit_rad_s: [20.0, 20.0, 20.0]
+    nominal_armature: 0.003
+
+  # 24V Motor spec sheet (镜识科技BPX关节电机产品规格书)
+  spec_sheet_24v:
+    rated_torque_nm: [10.8, 10.8, 15.0]
+    peak_torque_nm: [20.0, 20.0, 40.0]
+    rated_velocity_rad_s: [12.0, 12.0, 10.0]
+    peak_current_a: [20.0, 20.0, 25.0]
+    peak_power_w: [200.0, 200.0, 230.0]
+
+links:
+  base: "torso"
+  feet:
+    - "fl_toe_link"
+    - "fr_toe_link"
+    - "hl_toe_link"
+    - "hr_toe_link"
+  calves:
+    - "fl_calf_link"
+    - "fr_calf_link"
+    - "hl_calf_link"
+    - "hr_calf_link"
+  thighs:
+    - "fl_thigh_link"
+    - "fr_thigh_link"
+    - "hl_thigh_link"
+    - "hr_thigh_link"

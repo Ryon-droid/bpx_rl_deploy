@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bpx_deploy"
+version = "0.2.0"
+description = "Lightweight real-robot deployment and PACE chirp collection runtime for MirrorMe BPX (TW-12) via bpx_sdk."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+onnx = ["onnxruntime>=1.16"]
+torch = ["torch>=2.4"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["bpx_deploy*"]
