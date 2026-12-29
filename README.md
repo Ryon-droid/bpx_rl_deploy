@@ -45,7 +45,7 @@ cd /home/lsx/robotdog2.0/bpx_deploy
 # 4. 键盘遥控行走测试（w/s/a/d/q/e, 空格归零, x 软趴下退出）
 ./scripts/run_walk_keyboard.sh 10.21.20.1 60
 
-# 5. 切换加载 bpx_train 新导出的模型包
+# 5. 切换加载 bpx_train 新导出的模型包(此为说明启动还是第四条)
 /home/lsx/robotdog2.0/.venv_bpx_deploy/bin/python scripts/deploy.py \
   --policy-dir /path/to/exported_policy --robot-ip 10.21.20.1 \
   --enable-control --confirm-calibration --keyboard
