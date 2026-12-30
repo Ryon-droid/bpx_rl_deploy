@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bpx_deploy"
 version = "0.2.0"
-description = "Lightweight real-robot deployment and PACE chirp collection runtime for MirrorMe BPX (TW-12) via bpx_sdk."
+description = "Lightweight real-robot deployment and PACE chirp collection runtime for MirrorMe BPX (TW-12) via mirrorme_robot_sdk (>=2.3.0, legacy bpx_sdk compatible)."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

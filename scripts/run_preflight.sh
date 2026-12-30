@@ -11,14 +11,23 @@ if [[ ! -x "${VENV_PY}" ]]; then
   exit 1
 fi
 
-echo "=== 1. Checking Python dependencies (bpx_sdk, numpy, onnxruntime, bpx_deploy) ==="
+echo "=== 1. Checking Python dependencies (mirrorme_robot_sdk / bpx_sdk, numpy, onnxruntime, bpx_deploy) ==="
 "${VENV_PY}" -c '
-import bpx_sdk, numpy, onnxruntime, bpx_deploy
-ver = getattr(bpx_sdk, "__version__", "unknown")
-ip = bpx_sdk.DEFAULT_SERVER_IP
-p1 = bpx_sdk.DEFAULT_CLIENT_ROBOT_STATE_UDP_PORT
-p2 = bpx_sdk.DEFAULT_CLIENT_JOINT_STATE_UDP_PORT
-print(f"  bpx_sdk={ver} server={ip} ports=({p1}, {p2})")
+import numpy, onnxruntime, bpx_deploy
+from bpx_deploy.sdk_client import import_robot_sdk
+sdk, sdk_name = import_robot_sdk("mirrorme")
+ver = getattr(sdk, "__version__", "unknown")
+ip = sdk.DEFAULT_SERVER_IP
+p1 = sdk.DEFAULT_CLIENT_ROBOT_STATE_UDP_PORT
+p2 = sdk.DEFAULT_CLIENT_JOINT_STATE_UDP_PORT
+has_rec = hasattr(sdk.JointLevelControl, "recoverJointControl")
+print(f"  default={sdk_name} {ver} server={ip} ports=({p1}, {p2}) recoverJointControl={has_rec}")
+try:
+    bsdk, _ = import_robot_sdk("bpx")
+    bver = getattr(bsdk, "__version__", "unknown")
+    print(f"  legacy=bpx_sdk {bver}")
+except ImportError:
+    print("  legacy=bpx_sdk (not installed)")
 print(f"  numpy={numpy.__version__} onnxruntime={onnxruntime.__version__} bpx_deploy={bpx_deploy.__version__}")
 '
 

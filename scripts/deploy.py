@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified CLI entrypoint for deploying BPX policies (DreamWaQ, Flat MLP, Blind TCN) via bpx_sdk."""
+"""Unified CLI entrypoint for deploying BPX policies (DreamWaQ, Flat MLP, Blind TCN) via mirrorme_robot_sdk."""
 
 from __future__ import annotations
 
@@ -22,6 +22,12 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--policy-dir", type=Path, default=DEFAULT_POLICY_DIR, help="Directory with metadata.json & model")
     p.add_argument("--backend", choices=["auto", "onnx", "torch"], default="auto", help="Inference backend")
+    p.add_argument(
+        "--sdk",
+        choices=["mirrorme", "bpx"],
+        default="mirrorme",
+        help="SDK backend: mirrorme (2.3.0 default, firmware >= 1.2.x) or bpx (1.0.10 legacy fallback, firmware 1.0.14)",
+    )
     p.add_argument("--robot-ip", default=DEFAULT_ROBOT_IP, help="BPX robot IP (wired: 10.21.20.1, AP: 10.21.40.1)")
     p.add_argument("--robot-state-port", type=int, default=DEFAULT_ROBOT_STATE_PORT)
     p.add_argument("--joint-state-port", type=int, default=DEFAULT_JOINT_STATE_PORT)
@@ -57,6 +63,7 @@ def main() -> None:
     cfg = DeployConfig(
         policy_dir=args.policy_dir,
         backend=args.backend,
+        sdk_backend=args.sdk,
         robot_ip=args.robot_ip,
         robot_state_port=args.robot_state_port,
         joint_state_port=args.joint_state_port,

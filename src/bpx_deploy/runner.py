@@ -45,6 +45,7 @@ class DeployConfig:
 
     policy_dir: Path = DEFAULT_POLICY_DIR
     backend: str = "auto"
+    sdk_backend: str = "mirrorme"
     robot_ip: str = DEFAULT_ROBOT_IP
     robot_state_port: int = DEFAULT_ROBOT_STATE_PORT
     joint_state_port: int = DEFAULT_JOINT_STATE_PORT
@@ -107,7 +108,7 @@ def run_deploy(cfg: DeployConfig) -> None:
     stand_q_sdk = np.asarray(policy_to_sdk(stand_q.tolist()), dtype=np.float32)
 
     if cfg.official_stand:
-        q_raw = BpxSdkClient.run_official_stand(cfg.robot_ip, cfg.robot_state_port)
+        q_raw = BpxSdkClient.run_official_stand(cfg.robot_ip, cfg.robot_state_port, sdk_backend=cfg.sdk_backend)
         q_pol = np.asarray(sdk_to_policy(q_raw), dtype=np.float32)
         print("official stand q_pol:", np.array2string(q_pol, precision=4))
         print("offset from default_joint_pos:", np.array2string(q_pol - default_q, precision=4))
@@ -139,7 +140,7 @@ def run_deploy(cfg: DeployConfig) -> None:
         return
 
     if cfg.enable_control and cfg.sit_down_first:
-        BpxSdkClient.run_sit_down_first(cfg.robot_ip, cfg.robot_state_port)
+        BpxSdkClient.run_sit_down_first(cfg.robot_ip, cfg.robot_state_port, sdk_backend=cfg.sdk_backend)
 
     client = BpxSdkClient(
         robot_ip=cfg.robot_ip,
@@ -147,6 +148,7 @@ def run_deploy(cfg: DeployConfig) -> None:
         joint_state_port=cfg.joint_state_port,
         enable_control=cfg.enable_control,
         skip_model_check=cfg.skip_model_check,
+        sdk_backend=cfg.sdk_backend,
     )
 
     stopped = [False]
@@ -217,7 +219,7 @@ def run_deploy(cfg: DeployConfig) -> None:
 
         print(
             "Mode:",
-            "ACTIVE (bpx_sdk JointLevelControl)" if cfg.enable_control else "READ ONLY (bpx_sdk)",
+            f"ACTIVE ({client.sdk_name} JointLevelControl)" if cfg.enable_control else f"READ ONLY ({client.sdk_name})",
             flush=True,
         )
 
@@ -269,7 +271,7 @@ def run_deploy(cfg: DeployConfig) -> None:
                 next_tick += meta.control_dt
 
                 if not client.is_connected():
-                    raise RuntimeError("bpx_sdk connection lost")
+                    raise RuntimeError(f"{client.sdk_name} connection lost")
 
                 tel = client.read_telemetry()
                 if tel.q_sdk is None or tel.dq_sdk is None or tel.omega is None or (tel.rpy is None and tel.quat_xyzw is None):
@@ -283,8 +285,11 @@ def run_deploy(cfg: DeployConfig) -> None:
                 elif tel.stamp is None:
                     last_change = now
 
-                if now - last_change > 0.15:
-                    raise RuntimeError("Feedback sequence/timestamp stopped advancing")
+                if now - last_change > 0.30:
+                    raise RuntimeError(
+                        f"Feedback sequence/timestamp stopped advancing "
+                        f"(seq={tel.stamp}, motion={client.get_motion_state()}, conn={client.is_connected()})"
+                    )
 
                 if cfg.debug and now - start < 2.0:
                     print(
@@ -353,7 +358,7 @@ def run_deploy(cfg: DeployConfig) -> None:
                         )
                     last_cmd_sdk = policy_to_sdk(target_pol.tolist())
                     if not client.send_joint_command(kp_run, last_cmd_sdk, kd_run, zero_vec, zero_vec):
-                        raise RuntimeError("setJointCommand rejected by bpx_sdk")
+                        raise RuntimeError(f"setJointCommand rejected by {client.sdk_name}")
                     previous = np.clip((target_pol - default_q) / meta.action_scale, -meta.action_clip, meta.action_clip)
 
                 if trace is not None:

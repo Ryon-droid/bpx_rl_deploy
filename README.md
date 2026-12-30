@@ -1,6 +1,6 @@
 # BPX Deploy（真机部署与 PACE 扫频采集端）
 
-轻量级 **MirrorMe BPX (TW-12)** 实机部署与数据采集工程，**不依赖 Isaac Lab / GPU**，仅依赖 `bpx_sdk`、`numpy`、`pyyaml` 和 `onnxruntime`（或 `torch`）。
+轻量级 **MirrorMe BPX (TW-12)** 实机部署与数据采集工程，**不依赖 Isaac Lab / GPU**，仅依赖 `mirrorme_robot_sdk`（默认，`2.3.0` 适配固件 `1.2.1+`）或 `bpx_sdk`（`--sdk bpx`，`1.0.10` 兼容旧固件 `1.0.14`）、`numpy`、`pyyaml` 和 `onnxruntime`（或 `torch`）。
 
 通过统一的模型包目录（`*.onnx` / `*.pt` + `metadata.json`）与训练端 `../bpx_train/` 解耦对接，同时支持三种策略协议：
 - `dreamwaq`（45D × 5 帧 = 225D，内置统计归一化）
@@ -16,7 +16,7 @@ bpx_deploy/
 ├── logs/archive_20261217/            # 2026-12-17 实机日志与仿真对照记录
 ├── src/bpx_deploy/
 │   ├── constants.py                  # 双关节序映射、URDF 限位、IMU xyzw 四元数投影重力
-│   ├── sdk_client.py                 # bpx_sdk 封装（只读 / 高频关节控制 / 官方站立与趴下辅助）
+│   ├── sdk_client.py                 # mirrorme_robot_sdk / bpx_sdk 封装（只读 / 高频关节控制 / recoverJointControl）
 │   ├── policy_runtime.py             # 统一策略加载与历史缓冲（dreamwaq / flat / blind_tcn）
 │   ├── teleop.py                     # 非阻塞终端键盘控制
 │   ├── runner.py                     # 50Hz 推理 + 200Hz 指令保活 + 40 帧偏差保护 + 软起软降

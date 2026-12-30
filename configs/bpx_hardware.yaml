@@ -23,7 +23,7 @@ network:
   policy_rate_hz: 50
 
 joints:
-  # Per-leg ordering used by bpx_sdk (Manual p.6 & joint_level_control_example.py)
+  # Per-leg ordering used by mirrorme_robot_sdk / bpx_sdk (Manual p.6 & joint_level_control_example.py)
   sdk_order:
     - "fl_hip_roll_joint"
     - "fl_hip_pitch_joint"

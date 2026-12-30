@@ -11,6 +11,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -35,14 +36,23 @@ from bpx_deploy.constants import (  # noqa: E402
 from bpx_deploy.pace_collector import ChirpConfig, collect_chirp_data, generate_chirp_trajectory  # noqa: E402
 from bpx_deploy.policy_runtime import PolicyRuntime, build_observation_45, load_policy_metadata  # noqa: E402
 from bpx_deploy.runner import DeployConfig, run_deploy  # noqa: E402
+from bpx_deploy.sdk_client import import_robot_sdk  # noqa: E402
 
 
 class MockRobotModel(enum.IntEnum):
     BPX = 1
 
 
-def _make_mock_bpx_sdk(init_q_sdk, tilt_on_step=None, track_mode="perfect"):
-    events = {"zero_called": 0, "commands": [], "disconnected": 0}
+def _make_mock_sdk(
+    init_q_sdk,
+    tilt_on_step=None,
+    track_mode="perfect",
+    recover_ok=True,
+    mod_name="mirrorme_robot_sdk",
+    version="2.3.0",
+    include_recover=True,
+):
+    events = {"zero_called": 0, "recover_called": 0, "commands": [], "disconnected": 0}
 
     class BaseReq:
         def __init__(self):
@@ -100,7 +110,19 @@ def _make_mock_bpx_sdk(init_q_sdk, tilt_on_step=None, track_mode="perfect"):
             self.seq += 1
             return self.seq
 
-    mod = types.ModuleType("bpx_sdk")
+    if include_recover:
+        def _get_joint_count(self):
+            return 12
+
+        def _recover_joint_control(self, timeout_ms=6000):
+            events["recover_called"] += 1
+            return recover_ok
+
+        MockJLC.getJointCount = _get_joint_count
+        MockJLC.recoverJointControl = _recover_joint_control
+
+    mod = types.ModuleType(mod_name)
+    mod.__version__ = version
     mod.RobotModel = MockRobotModel
     mod.RequestRobotState = BaseReq
     mod.JointLevelControl = MockJLC
@@ -172,55 +194,106 @@ class TestRunnerIntegration(unittest.TestCase):
         return DeployConfig(policy_dir=DEFAULT_POLICY_DIR, **kwargs)
 
     def test_readonly_mode(self):
-        mod, ev = _make_mock_bpx_sdk(DEFAULT_Q_SDK)
-        sys.modules["bpx_sdk"] = mod
-        run_deploy(self._cfg(duration=0.08, enable_control=False))
+        mod, ev = _make_mock_sdk(DEFAULT_Q_SDK)
+        with patch.dict(sys.modules, {"mirrorme_robot_sdk": mod}):
+            run_deploy(self._cfg(duration=0.08, enable_control=False))
         self.assertEqual(len(ev["commands"]), 0)
+        self.assertEqual(ev["recover_called"], 0)
         self.assertEqual(ev["disconnected"], 1)
 
     def test_active_stand_ramp_keepalive_and_soft_sit(self):
         lying = [0.0, 1.1, -2.2] * 4
-        mod, ev = _make_mock_bpx_sdk(lying)
-        sys.modules["bpx_sdk"] = mod
-        run_deploy(
-            self._cfg(
-                duration=0.12,
-                stand_up_s=0.1,
-                hold_s=0.05,
-                ramp_s=0.08,
-                sit_down_s=0.1,
-                enable_control=True,
-                confirm_calibration=True,
+        mod, ev = _make_mock_sdk(lying)
+        with patch.dict(sys.modules, {"mirrorme_robot_sdk": mod}):
+            run_deploy(
+                self._cfg(
+                    duration=0.12,
+                    stand_up_s=0.1,
+                    hold_s=0.05,
+                    ramp_s=0.08,
+                    sit_down_s=0.1,
+                    enable_control=True,
+                    confirm_calibration=True,
+                )
             )
-        )
+        self.assertEqual(ev["recover_called"], 1)
         self.assertEqual(ev["zero_called"], 1)
         self.assertEqual(ev["disconnected"], 1)
         # Verify soft sit-down returned close to initial lying pose
         last_cmd = ev["commands"][-1][1]
         self.assertLess(max(abs(a - b) for a, b in zip(last_cmd, lying)), 0.05)
 
-    def test_sign_mismatch_rejected(self):
-        bad = [0.0, 0.8, 1.5] * 4
-        mod, ev = _make_mock_bpx_sdk(bad)
-        sys.modules["bpx_sdk"] = mod
-        with self.assertRaisesRegex(RuntimeError, "Sign convention mismatch"):
-            run_deploy(self._cfg(duration=0.1, enable_control=True, confirm_calibration=True))
-        self.assertEqual(len(ev["commands"]), 0)
-
-    def test_tilt_estop_skips_sit_down(self):
-        mod, ev = _make_mock_bpx_sdk(DEFAULT_Q_SDK, tilt_on_step=2)
-        sys.modules["bpx_sdk"] = mod
-        with self.assertRaisesRegex(RuntimeError, "tilt exceeds limit"):
+    def test_legacy_bpx_backend_opt_in(self):
+        lying = [0.0, 1.1, -2.2] * 4
+        mod, ev = _make_mock_sdk(
+            lying,
+            mod_name="bpx_sdk",
+            version="1.0.10",
+            include_recover=False,
+        )
+        with patch.dict(sys.modules, {"bpx_sdk": mod}):
             run_deploy(
                 self._cfg(
-                    duration=0.5,
-                    stand_up_s=0.0,
-                    hold_s=0.0,
-                    sit_down_s=0.5,
+                    sdk_backend="bpx",
+                    duration=0.12,
+                    stand_up_s=0.1,
+                    hold_s=0.05,
+                    ramp_s=0.08,
+                    sit_down_s=0.1,
                     enable_control=True,
                     confirm_calibration=True,
                 )
             )
+        self.assertEqual(ev["recover_called"], 0)
+        self.assertEqual(ev["zero_called"], 1)
+        self.assertEqual(ev["disconnected"], 1)
+
+    def test_recover_joint_control_failure_aborts_cleanly(self):
+        mod, ev = _make_mock_sdk(DEFAULT_Q_SDK, recover_ok=False)
+        with patch.dict(sys.modules, {"mirrorme_robot_sdk": mod}):
+            with self.assertRaisesRegex(RuntimeError, "recoverJointControl"):
+                run_deploy(
+                    self._cfg(
+                        duration=0.1,
+                        enable_control=True,
+                        confirm_calibration=True,
+                    )
+                )
+        self.assertEqual(ev["recover_called"], 1)
+        self.assertEqual(len(ev["commands"]), 0)
+        self.assertEqual(ev["disconnected"], 1)
+
+    def test_real_sdks_imported(self):
+        mm_mod, mm_name = import_robot_sdk()
+        self.assertEqual(mm_name, "mirrorme_robot_sdk")
+        self.assertEqual(getattr(mm_mod, "__version__", None), "2.3.0")
+        self.assertTrue(hasattr(mm_mod.JointLevelControl, "recoverJointControl"))
+        bpx_mod, bpx_name = import_robot_sdk("bpx")
+        self.assertEqual(bpx_name, "bpx_sdk")
+        self.assertEqual(getattr(bpx_mod, "__version__", None), "1.0.10")
+
+    def test_sign_mismatch_rejected(self):
+        bad = [0.0, 0.8, 1.5] * 4
+        mod, ev = _make_mock_sdk(bad)
+        with patch.dict(sys.modules, {"mirrorme_robot_sdk": mod}):
+            with self.assertRaisesRegex(RuntimeError, "Sign convention mismatch"):
+                run_deploy(self._cfg(duration=0.1, enable_control=True, confirm_calibration=True))
+        self.assertEqual(len(ev["commands"]), 0)
+
+    def test_tilt_estop_skips_sit_down(self):
+        mod, ev = _make_mock_sdk(DEFAULT_Q_SDK, tilt_on_step=2)
+        with patch.dict(sys.modules, {"mirrorme_robot_sdk": mod}):
+            with self.assertRaisesRegex(RuntimeError, "tilt exceeds limit"):
+                run_deploy(
+                    self._cfg(
+                        duration=0.5,
+                        stand_up_s=0.0,
+                        hold_s=0.0,
+                        sit_down_s=0.5,
+                        enable_control=True,
+                        confirm_calibration=True,
+                    )
+                )
         self.assertEqual(ev["zero_called"], 1)
         self.assertEqual(ev["disconnected"], 1)
         # 1 init + 1 step + ~4 keepalives at 200 Hz (far fewer than the 50 cmds of 0.5s sit-down)
@@ -228,22 +301,22 @@ class TestRunnerIntegration(unittest.TestCase):
 
     def test_tracking_error_guard_triggers_after_consecutive_frames(self):
         far_pose = [0.0, 2.0, -2.5] * 4
-        mod, ev = _make_mock_bpx_sdk(far_pose, track_mode="frozen")
-        sys.modules["bpx_sdk"] = mod
-        with self.assertRaisesRegex(RuntimeError, "Policy target differs too much"):
-            run_deploy(
-                self._cfg(
-                    duration=1.0,
-                    stand_up_s=0.0,
-                    hold_s=0.0,
-                    ramp_s=0.0,
-                    sit_down_s=0.0,
-                    max_target_error=0.2,
-                    track_err_frames=3,
-                    enable_control=True,
-                    confirm_calibration=True,
+        mod, ev = _make_mock_sdk(far_pose, track_mode="frozen")
+        with patch.dict(sys.modules, {"mirrorme_robot_sdk": mod}):
+            with self.assertRaisesRegex(RuntimeError, "Policy target differs too much"):
+                run_deploy(
+                    self._cfg(
+                        duration=1.0,
+                        stand_up_s=0.0,
+                        hold_s=0.0,
+                        ramp_s=0.0,
+                        sit_down_s=0.0,
+                        max_target_error=0.2,
+                        track_err_frames=3,
+                        enable_control=True,
+                        confirm_calibration=True,
+                    )
                 )
-            )
         self.assertEqual(ev["zero_called"], 1)
 
 

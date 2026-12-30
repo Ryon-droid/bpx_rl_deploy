@@ -1,10 +1,10 @@
-"""Verified bpx_sdk wrapper supporting read-only telemetry, high-rate joint control, and motion helpers."""
+"""Verified mirrorme_robot_sdk (with legacy bpx_sdk fallback) wrapper for telemetry, joint control, and motion."""
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from .constants import (
     DEFAULT_JOINT_STATE_PORT,
@@ -15,6 +15,30 @@ from .constants import (
     URDF_LOWER_SDK,
     URDF_UPPER_SDK,
 )
+
+
+def import_robot_sdk(backend: str = "mirrorme") -> Tuple[Any, str]:
+    """Import requested SDK backend.
+
+    - ``"mirrorme"`` (default): uses ``mirrorme_robot_sdk`` (2.3.0, for firmware >= 1.2.x
+      supporting identity query and ``recoverJointControl``), falling back to ``bpx_sdk``
+      only if ``mirrorme_robot_sdk`` is not installed.
+    - ``"bpx"``: explicitly imports legacy ``bpx_sdk`` (1.0.10, for older firmware 1.0.14).
+    """
+    if backend == "bpx":
+        import bpx_sdk as sdk
+
+        return sdk, "bpx_sdk"
+    if backend == "mirrorme":
+        try:
+            import mirrorme_robot_sdk as sdk
+
+            return sdk, "mirrorme_robot_sdk"
+        except ImportError:
+            import bpx_sdk as sdk
+
+            return sdk, "bpx_sdk"
+    raise ValueError(f"Unsupported sdk backend: {backend!r} (expected 'mirrorme' or 'bpx')")
 
 
 @dataclass
@@ -31,7 +55,7 @@ class RawTelemetry:
 
 
 class BpxSdkClient:
-    """Thin, hardware-verified wrapper around bpx_sdk.RequestRobotState / JointLevelControl."""
+    """Thin, hardware-verified wrapper around mirrorme_robot_sdk / bpx_sdk RequestRobotState & JointLevelControl."""
 
     def __init__(
         self,
@@ -41,6 +65,7 @@ class BpxSdkClient:
         state_rate_hz: int = DEFAULT_STATE_UPLOAD_RATE_HZ,
         enable_control: bool = False,
         skip_model_check: bool = False,
+        sdk_backend: str = "mirrorme",
     ):
         self.robot_ip = robot_ip
         self.robot_state_port = int(robot_state_port)
@@ -48,16 +73,21 @@ class BpxSdkClient:
         self.state_rate_hz = int(state_rate_hz)
         self.enable_control = bool(enable_control)
         self.skip_model_check = bool(skip_model_check)
+        self.sdk_backend = str(sdk_backend)
 
         self._sdk = None
         self._robot = None
+        self.sdk_name: str = ""
+        self.sdk_version: str = ""
         self.activated = False
 
     def connect(self, timeout_s: float = 10.0, stopped_flag: Optional[List[bool]] = None) -> None:
-        import bpx_sdk
+        sdk, sdk_name = import_robot_sdk(self.sdk_backend)
 
-        self._sdk = bpx_sdk
-        robot = bpx_sdk.JointLevelControl() if self.enable_control else bpx_sdk.RequestRobotState()
+        self._sdk = sdk
+        self.sdk_name = sdk_name
+        self.sdk_version = str(getattr(sdk, "__version__", "unknown"))
+        robot = sdk.JointLevelControl() if self.enable_control else sdk.RequestRobotState()
         robot.setRobotIp(self.robot_ip)
         robot.setRobotStateUploadPort(self.robot_state_port)
         if self.enable_control:
@@ -66,21 +96,52 @@ class BpxSdkClient:
         robot.setRobotStateUploadRate(self.state_rate_hz)
 
         if not robot.connect():
-            raise RuntimeError(f"bpx_sdk connect() failed for {self.robot_ip}")
+            raise RuntimeError(f"{self.sdk_name} connect() failed for {self.robot_ip}")
 
         self._robot = robot
         deadline = time.monotonic() + timeout_s
         while not robot.isConnected():
             if (stopped_flag is not None and stopped_flag[0]) or time.monotonic() > deadline:
                 self.disconnect()
-                raise RuntimeError("Timed out waiting for bpx_sdk TCP connection")
+                raise RuntimeError(f"Timed out waiting for {self.sdk_name} TCP connection")
             time.sleep(0.005)
 
         if not self.skip_model_check:
             model = robot.getRobotModel()
-            if model is not None and model != bpx_sdk.RobotModel.BPX:
+            if model is not None and model != sdk.RobotModel.BPX:
                 self.disconnect()
                 raise RuntimeError(f"Unexpected RobotModel={model!r} (expected BPX)")
+
+        if self.enable_control:
+            if hasattr(robot, "recoverJointControl") and not robot.recoverJointControl(6000):
+                self.disconnect()
+                raise RuntimeError(
+                    "recoverJointControl() failed: could not establish Developing zero baseline "
+                    "(unplug charger if connected, wait for Idle, and retry)"
+                )
+            if hasattr(robot, "getJointCount"):
+                jc = int(robot.getJointCount())
+                if jc not in (0, JOINT_COUNT):
+                    self.disconnect()
+                    raise RuntimeError(f"Unexpected joint count {jc} (expected {JOINT_COUNT} for BPX)")
+
+        extras = []
+        if hasattr(robot, "getRobotVersion"):
+            fw = robot.getRobotVersion()
+            if fw is not None and len(fw) >= 3:
+                extras.append(f"fw={fw[0]}.{fw[1]}.{fw[2]}")
+        if hasattr(robot, "getRobotSerialNumber"):
+            sn = robot.getRobotSerialNumber()
+            if sn:
+                extras.append(f"sn={sn}")
+        suffix = f" ({' '.join(extras)})" if extras else ""
+        print(f"[Deploy] Connected via {self.sdk_name} {self.sdk_version}{suffix}", flush=True)
+
+    def recover_joint_control(self, timeout_ms: int = 6000) -> bool:
+        """Re-establish Developing zero baseline after UDP timeout or reconnect (SDK >= 2.2.1)."""
+        if self._robot is None or not hasattr(self._robot, "recoverJointControl"):
+            return True
+        return bool(self._robot.recoverJointControl(timeout_ms))
 
     def is_connected(self) -> bool:
         return self._robot is not None and bool(self._robot.isConnected())
@@ -214,17 +275,18 @@ class BpxSdkClient:
         robot_ip: str = DEFAULT_ROBOT_IP,
         robot_state_port: int = DEFAULT_ROBOT_STATE_PORT,
         timeout_s: float = 20.0,
+        sdk_backend: str = "mirrorme",
     ) -> List[float]:
         """Call MotionLevelControl.setStandUp(), wait for motion state 6, return SDK joints."""
-        import bpx_sdk
+        sdk, sdk_name = import_robot_sdk(sdk_backend)
 
-        motion = bpx_sdk.MotionLevelControl()
+        motion = sdk.MotionLevelControl()
         motion.setRobotIp(robot_ip)
         motion.setRobotStateUploadPort(robot_state_port)
         motion.setTcpLocalPort(0)
         motion.setRobotStateUploadRate(DEFAULT_STATE_UPLOAD_RATE_HZ)
         if not motion.connect():
-            raise RuntimeError(f"bpx_sdk connect() failed for {robot_ip}")
+            raise RuntimeError(f"{sdk_name} connect() failed for {robot_ip}")
         try:
             deadline = time.monotonic() + 10.0
             while not motion.isConnected():
@@ -232,7 +294,7 @@ class BpxSdkClient:
                     raise RuntimeError("Timed out waiting for motion control TCP connection")
                 time.sleep(0.005)
             if not motion.setStandUp():
-                raise RuntimeError("setStandUp() rejected by bpx_sdk")
+                raise RuntimeError(f"setStandUp() rejected by {sdk_name}")
             print("[OfficialStand] setStandUp() sent, waiting for standing motion state...", flush=True)
             deadline = time.monotonic() + timeout_s
             while motion.getCurrentMotionState() != 6:
@@ -252,11 +314,12 @@ class BpxSdkClient:
         robot_ip: str = DEFAULT_ROBOT_IP,
         robot_state_port: int = DEFAULT_ROBOT_STATE_PORT,
         timeout_s: float = 12.0,
+        sdk_backend: str = "mirrorme",
     ) -> None:
         """Attempt MotionLevelControl.setSitDown() before joint-level takeover."""
-        import bpx_sdk
+        sdk, _sdk_name = import_robot_sdk(sdk_backend)
 
-        motion = bpx_sdk.MotionLevelControl()
+        motion = sdk.MotionLevelControl()
         motion.setRobotIp(robot_ip)
         motion.setRobotStateUploadPort(robot_state_port)
         motion.setTcpLocalPort(0)
